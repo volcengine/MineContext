@@ -297,6 +297,7 @@ class RealtimeActivityMonitor:
                     else:
                         continue
                     sources.add(prop.object_id)
+                    self._append_camera_resource(prop, sources_data, sources)
                     if len(sources_data) >= max_count:
                         return sources_data
         for context in contexts:
@@ -316,10 +317,36 @@ class RealtimeActivityMonitor:
                         {"type": "image", "id": prop.object_id, "path": prop.content_path}
                     )
                     sources.add(prop.object_id)
+                    self._append_camera_resource(prop, sources_data, sources)
                     break
             if len(sources_data) >= max_count:
                 return sources_data
         return sources_data
+
+    def _append_camera_resource(
+        self,
+        prop: Any,
+        sources_data: List[Dict[str, Any]],
+        sources: Set[str],
+    ) -> None:
+        """Add one representative paired webcam frame next to the desktop screenshot."""
+        try:
+            info = getattr(prop, "additional_info", None) or {}
+            camera_paths = info.get("camera_paths") or []
+            if not camera_paths and info.get("camera_path"):
+                camera_paths = [info.get("camera_path")]
+            camera_id = f"{prop.object_id}:camera"
+            if camera_id in sources:
+                return
+            for camera_path in camera_paths:
+                if self._is_exist_screenshot(camera_path):
+                    sources_data.append(
+                        {"type": "image", "id": camera_id, "path": camera_path}
+                    )
+                    sources.add(camera_id)
+                    return
+        except Exception:
+            return
 
     def _is_exist_screenshot(self, screenshot_path: str) -> bool:
         """

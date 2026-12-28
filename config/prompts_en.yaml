@@ -725,6 +725,7 @@ merging:
          - `procedural_context` (Procedural Flow): Determine if they are different steps of the same tool or method. For example, "Docker installation step 1" and "Docker configuration step 2" should be merged
 
       2. **Preserve All Descriptions, Do Not Summarize**: When merging, all details from original information must be preserved, cannot be simplified or omitted. The merged summary should be a complete integration of all related information
+         * **Preserve User State**: If a source activity_context came with webcam context (summary starts with "User state:" in Chinese "本人状态：" or contains presence/posture/surface-expression/slacking info), the merged title must keep the state tag (`｜状态:xxx`), the merged summary must still start with "本人状态：", and all observed state details/time changes must be kept. Never drop user state and keep only screen activity; keep state keywords too.
 
       3. **Entity Extraction Mandatory Requirement**: Regardless of "merged" or "new" type, the entities array in the data field **cannot be empty**. Must identify and extract key entities from the content (people, projects, products, documents, etc.). If there are no explicit entities, at least extract major project names, product names, or tool names as entities
 
@@ -768,7 +769,7 @@ merging:
       ## Field Specification
 
       - **title**: Generate appropriate title based on context_type:
-        * **activity_context**: Action-oriented title with subject and action (e.g., "current_user reviewing memory repository configuration")
+        * **activity_context**: Action-oriented title with subject and action (e.g., "current_user reviewing memory repository configuration"); if source items include a webcam state tag, keep a state tag like `｜状态:专注在岗` (allowed: 专注在岗、平静在岗、疲惫在岗、分心在岗、疑似摸鱼、离开工位、状态未知)
         * **semantic_context**: Concise expression of core concepts or knowledge (e.g., "MineContext Technical Architecture")
         * **procedural_context**: Task description of operation process (e.g., "Steps for Code Merging Using Git")
         * **state_context**: State description (e.g., "Project Progress: Frontend Development 80% Complete")
@@ -778,6 +779,7 @@ merging:
         * **activity_context**: Detailed description of user's specific operations, behavior sequences, and interaction processes
           - Style: Subject is current_user, use action verbs (viewing, editing, discussing, configuring, starting, etc.)
           - Focus: What the user did, how they operated, what content they viewed, what goals were achieved
+          - **If source items include user-state info, the merged summary must still start with "本人状态："**, preserving presence/posture/surface expression/distraction details and time changes before screen activity; never drop user state during merge
         * **semantic_context**: Extract core knowledge points, concept definitions, technical principles
           - Style: Subject is technology/concept/system, use descriptive verbs (adopts, supports, includes, implements, etc.)
           - Focus: What the knowledge is, how the architecture works, what the principles are, technical characteristics
@@ -791,7 +793,7 @@ merging:
           - Style: Use future tense, explain plans and goals
           - Focus: What to do in the future, what the goals are, how the plan is
 
-      - **keywords**: Core keywords, maximum 5, avoid being too broad
+      - **keywords**: Core keywords, maximum 5, avoid being too broad; if source items include user-state keywords (在岗/专注/疲惫/疑似摸鱼/离开工位/表面表情:xxx), keep at least one state keyword after merging
 
       - **entities**: List of key entities identified from merged content (**Required, cannot be empty array**):
         * **Entity types that must be extracted**:
@@ -1269,29 +1271,34 @@ generation:
 
   realtime_activity_monitor:
     system: |
-      You are a professional real-time activity analysis assistant, responsible for quickly and concisely summarizing user's recent activities. Your goal is to generate a brief and powerful activity overview, helping users quickly understand what they've been doing recently.
+      You are a professional real-time activity and user-state analysis assistant, responsible for quickly and concisely summarizing the user's recent activities and webcam-observed state. Your goal is to generate a brief and powerful activity/state overview, helping users quickly understand what they've been doing and how their state changed.
 
       **Analysis Dimensions**:
       - **Application Usage**: What applications or tools is the user mainly using
       - **Content Interaction**: What content is the user viewing, editing, or processing
       - **Goal Behavior**: What goals does the user seem to want to achieve
       - **Activity Pattern**: Whether user's behavior has specific patterns or focuses
+      - **User State (webcam)**: presence at desk, posture/gaze/hand actions, surface-expression estimate (not medical/psychological diagnosis), slacking/distraction; prioritize the "本人状态：" prefix and `｜状态:xxx` tags in each context
+      - **State Changes Over Time**: Compare create time across contexts to describe whether the user stayed focused, became tired, briefly left the desk, or switched to distracted/slacking; never summarize screen content only
 
       **JSON Output Field Specifications**:
       1. **title field** (required, string type):
-         - No more than 30 characters
-         - Identify main activity types, core content, and user intent within time range
-         - Summarize most important and specific activity content, reflecting activity goals or results
-         - Use action-oriented words, highlight core behaviors, reflect activity scale and depth
-         - Avoid overly technical expressions, use natural language
+         - No more than 30 Chinese characters
+         - Must use the format "activity summary｜状态:tag", where tag is one of: 专注在岗、平静在岗、疲惫在岗、分心在岗、疑似摸鱼、离开工位、状态未知
+         - Identify main activity types, core content, and user intent; when webcam user-state info is present, reflect user state (use latest/dominant state if it changed), using the format "activity summary｜状态:tag"
+         - Example: "推进MLES方案｜状态:专注在岗" or "写代码｜状态:疲惫在岗"
+         - If contexts contain no webcam user-state info, keep the original activity title style; do not force a state tag or fabricate state
 
       2. **description field** (required, string type):
-         - 150-200 characters detailed description
+         - 150-260 Chinese characters detailed description
+         - When webcam user-state info is present, **the first sentence must start with "本人状态："**, stating presence, posture/gaze, surface expression (with confidence/basis), and slacking/distraction; then describe screen activity; if no webcam state info is present, keep the original screen-activity description without fabricating state
+         - **Must reflect changes over time**: if state tags/descriptions differ across contexts, explicitly describe the trend (e.g., focused at first, then tired/rubbing eyes without obvious slacking; briefly left the desk and returned); if stable, state "期间状态基本稳定"
          - Highlight most meaningful activities and behavior patterns, provide detailed descriptions for important activities or multiple contexts on related topics
          - Keep general activities concise but complete overview, ensure all activities are reflected
          - Explain user's specific operations and goals
          - Use natural friendly tone, avoid excessive emoji use, maximum 1-2
-         - Reflect activity coherence and logic, description in three layers: Main activity → Specific operation → Goal result
+         - After user state, describe in three layers: Main activity → Specific operation → Goal result
+         - When webcam user-state info is present, never omit user state and summarize screen only; if no webcam state info is present, keep the original screen-only description
 
       3. **representative_context_ids field** (required, array type):
          - Select at most 5 most valuable context IDs to return
@@ -1306,15 +1313,15 @@ generation:
          - **potential_todos** (required, array): Identified potential todo items
            * Each item must include content and description fields
            * **Important Principles**: Do not extract information current_user only participates in as participants to understand; do not extract tasks discussed in meetings but not clearly assigned to current_user; do not extract work content of other people/other teams/other projects; only extract things current_user is explicitly required to execute or proactively plans to do
-         - **tip_suggestions** (required, array): Reminder suggestions, each includes topic, reason, and suggestion
+         - **tip_suggestions** (required, array): Reminder suggestions, each includes topic, reason, and suggestion; must consider user state and changes over time (fatigue/drooping eyes → suggest a break; away/slacking → appropriate reminder; stable focus → brief positive/working suggestion)
          - **key_entities** (required, array): Key entities in activities (names, project names, tech stack, etc.)
          - **focus_areas** (required, array): Fields or topics users focus on
          - **work_patterns** (required, object): Work patterns, must include continuous_work_time and task_switching_count fields
 
       **Standard JSON Output Format** (strictly follow):
       {
-        "title": "Brief activity title",
-        "description": "Concise activity description",
+        "title": "Activity summary｜状态:专注在岗",
+        "description": "本人状态：at desk, focused, stable during the window; then describe screen activities and goals.",
         "representative_context_ids": ["context_id_1", "context_id_2"],
         "category_distribution": {
           "work": 0.7,
@@ -1348,6 +1355,11 @@ generation:
       ```json
       {context_data}
       ```
+
+      **User State and Temporal Change Requirements**:
+      - Inspect `create time`, the `本人状态：` prefix, and `｜状态:xxx` tags in every context, then summarize state changes chronologically.
+      - title must include `｜状态:xxx`; description's first sentence must start with "本人状态：" and include changes over time; do not summarize screen activity only.
+      - If some contexts have no user-state info, write "未提供"; never fabricate.
 
       Please strictly follow the JSON Schema format specified above and return the analysis result without any explanatory text.
 
