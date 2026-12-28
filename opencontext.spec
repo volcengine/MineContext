@@ -93,6 +93,7 @@ a = Analysis(
         'chromadb.segment.impl.vector.local_hnsw',
         'chromadb.segment.impl.metadata.sqlite',
         'hnswlib',
+        'cv2',
         'sqlite3',
         '_ssl',
         '_hashlib',

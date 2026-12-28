@@ -44,6 +44,17 @@ capture:
     enabled: false
     capture_interval: 5 # Screenshot interval (seconds)
     storage_path: "${CONTEXT_PATH:.}/screenshots" # Screenshot save directory
+    # Optional single webcam frame paired with the primary desktop screenshot.
+    # Disabled by default; the camera is opened briefly per observation and released immediately.
+    camera:
+      enabled: false
+      device_index: 0
+      frames: 1                 # Single still frame paired with each observation
+      frame_interval_ms: 350    # Kept for config compatibility; unused when frames == 1
+      warmup_ms: 800
+      min_interval_sec: 45
+      max_width: 960
+      jpeg_quality: 82
 
   # Folder monitoring
   folder_monitor:

@@ -111,25 +111,44 @@ class ScreenshotProcessor(BaseContextProcessor):
             isinstance(context, RawContextProperties) and context.source == ContextSource.SCREENSHOT
         )
 
+    @staticmethod
+    def _get_camera_paths(context: RawContextProperties) -> List[str]:
+        info = context.additional_info or {}
+        paths = info.get("camera_paths") or []
+        if isinstance(paths, str):
+            paths = [paths]
+        if not paths and info.get("camera_path"):
+            paths = [info.get("camera_path")]
+        return [str(p) for p in paths if p and os.path.exists(str(p))][:1]
+
     def _is_duplicate(self, new_context: RawContextProperties) -> bool:
         """
         Real-time deduplication of incoming screenshots after image compression.
 
-        Args:
-            new_context (RawContextProperties): New screenshot context.
-            cache (list): The cache to check for duplicates.
-
-        Returns:
-            bool: Returns True if it's a new image, False if it's a duplicate image.
+        When webcam frames are paired with a desktop screenshot, both the screen
+        pHash and the first webcam frame pHash must be similar before the context
+        is dropped. Otherwise a static screen would hide a person leaving/returning.
         """
         new_phash = calculate_phash(new_context.content_path)
         if new_phash is None:
             raise ValueError("Failed to calculate screenshot pHash")
 
+        camera_paths = self._get_camera_paths(new_context)
+        new_camera_phash = calculate_phash(camera_paths[0]) if camera_paths else None
+
         # To avoid modification during iteration
         for item in list(self._current_screenshot):
             diff = bin(int(str(new_phash), 16) ^ int(str(item["phash"]), 16)).count("1")
             if diff <= self._similarity_hash_threshold:
+                if new_camera_phash is not None:
+                    old_camera_phash = item.get("camera_phash")
+                    if old_camera_phash is None:
+                        continue
+                    camera_diff = bin(
+                        int(str(new_camera_phash), 16) ^ int(str(old_camera_phash), 16)
+                    ).count("1")
+                    if camera_diff > self._similarity_hash_threshold:
+                        continue
                 # Find duplicate, move it to end of list (consider as most recently used)
                 self._current_screenshot.remove(item)
                 self._current_screenshot.append(item)
@@ -142,7 +161,9 @@ class ScreenshotProcessor(BaseContextProcessor):
                 return True
 
         # If no duplicate found, it's a new image
-        self._current_screenshot.append({"phash": new_phash, "id": new_context.object_id})
+        self._current_screenshot.append(
+            {"phash": new_phash, "camera_phash": new_camera_phash, "id": new_context.object_id}
+        )
 
         return False
 
@@ -164,6 +185,11 @@ class ScreenshotProcessor(BaseContextProcessor):
 
                 if context.content_path:
                     record_screenshot_path(context.content_path)
+                info = context.additional_info or {}
+                camera_paths = info.get("camera_paths") or []
+                if camera_paths:
+                    # Show one paired webcam preview next to the desktop screenshot.
+                    record_screenshot_path(camera_paths[len(camera_paths) // 2])
         except Exception as e:
             logger.exception(f"Error processing screenshot {context.content_path}: {e}")
             return False
@@ -193,8 +219,13 @@ class ScreenshotProcessor(BaseContextProcessor):
                     # logger.info(f"Screenshots in cache: {len(unprocessed_contexts)}")
                     continue
             except queue.Empty:
-                # logger.info("Queue empty, waiting for new data")
-                continue
+                # Flush a lone screenshot once the batch timeout has elapsed.
+                # Without this, a single capture followed by duplicate frames
+                # (static screen + still person) would sit in the queue forever.
+                if unprocessed_contexts and (int(time.time()) - last_process_time) >= self._batch_timeout:
+                    pass
+                else:
+                    continue
             except Exception as e:
                 logger.error(f"Unexpected error in processing loop: {e}")
                 time.sleep(1)
@@ -246,7 +277,7 @@ class ScreenshotProcessor(BaseContextProcessor):
             logger.error("Failed to get complete prompt for screenshot_analyze.")
             raise ValueError("Missing prompt configuration for screenshot_analyze")
 
-        # Prepare image data
+        # Prepare image data: desktop screenshot + optional same-moment webcam burst.
         image_path = raw_context.content_path
         if not image_path or not os.path.exists(image_path):
             logger.error(f"Screenshot path is invalid or does not exist: {image_path}")
@@ -257,22 +288,55 @@ class ScreenshotProcessor(BaseContextProcessor):
             logger.warning(f"Failed to encode image: {image_path}")
             raise ValueError(f"Failed to encode image: {image_path}")
 
-        content = [
-            {
-                "type": "image_url",
-                "image_url": {
-                    "url": f"data:image/png;base64,{base64_image}",
-                },
-            }
-        ]
-
+        content = []
         time_now = datetime.datetime.now()
         user_prompt = user_prompt_template.format(
             current_date=time_now.isoformat(),
             current_timestamp=int(time_now.timestamp()),
             current_timezone=time_now.tzname(),
         )
-        content.insert(0, {"type": "text", "text": user_prompt})
+        content.append({"type": "text", "text": user_prompt})
+
+        camera_paths = self._get_camera_paths(raw_context)
+        if camera_paths:
+            content.append({"type": "text", "text": "图 1：当前桌面截图（仅用于判断屏幕上的活动）。"})
+            content.append(
+                {
+                    "type": "image_url",
+                    "image_url": {
+                        "url": f"data:{self._image_mime(image_path)};base64,{base64_image}",
+                    },
+                }
+            )
+            for idx, camera_path in enumerate(camera_paths):
+                camera_base64 = self._encode_image_to_base64(camera_path)
+                if not camera_base64:
+                    continue
+                content.append(
+                    {
+                        "type": "text",
+                        "text": "图 2：同一时刻笔记本前置摄像头画面（仅此一帧，用于判断 current_user 的在岗状态、姿态、视线、手部动作和表面表情）。",
+                    }
+                )
+                content.append(
+                    {
+                        "type": "image_url",
+                        "image_url": {
+                            "url": f"data:{self._image_mime(camera_path)};base64,{camera_base64}",
+                        },
+                    }
+                )
+        else:
+            content.append({"type": "text", "text": "请观察这张桌面截图，按系统要求只返回 JSON。"})
+            content.append(
+                {
+                    "type": "image_url",
+                    "image_url": {
+                        "url": f"data:{self._image_mime(image_path)};base64,{base64_image}",
+                    },
+                }
+            )
+
         system_prompt = system_prompt.format(
             context_type_descriptions=get_context_type_descriptions_for_extraction()
         )
@@ -578,6 +642,11 @@ class ScreenshotProcessor(BaseContextProcessor):
             ),
         )
         return new_context
+
+    @staticmethod
+    def _image_mime(image_path: str) -> str:
+        ext = os.path.splitext(image_path)[1].lower()
+        return "image/png" if ext == ".png" else "image/jpeg"
 
     def _encode_image_to_base64(self, image_path: str) -> Optional[str]:
         """Encode image file to base64 string."""

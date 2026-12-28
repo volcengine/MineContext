@@ -65,7 +65,13 @@ class ContextOperations:
         return False
 
     def add_screenshot(
-        self, path: str, window: str, create_time: str, app: str, context_processor_callback
+        self,
+        path: str,
+        window: str,
+        create_time: str,
+        app: str,
+        context_processor_callback,
+        camera_paths: Optional[List[str]] = None,
     ) -> Optional[str]:
         """Add a screenshot to the system."""
 
@@ -86,17 +92,24 @@ class ContextOperations:
             if create_time.endswith("Z"):
                 create_time = create_time[:-1] + "+00:00"
 
+            valid_camera_paths = [
+                os.path.abspath(p) for p in (camera_paths or []) if p and os.path.exists(p)
+            ]
+            additional_info = {
+                "window": window,
+                "app": app,
+                "duration_count": 1,
+                "screenshot_format": screenshot_format,
+            }
+            if valid_camera_paths:
+                additional_info["camera_paths"] = valid_camera_paths
+
             raw_context = RawContextProperties(
                 source=ContextSource.SCREENSHOT,
                 content_format=ContentFormat.IMAGE,
                 create_time=datetime.datetime.fromisoformat(create_time),
                 content_path=path,
-                additional_info={
-                    "window": window,
-                    "app": app,
-                    "duration_count": 1,
-                    "screenshot_format": screenshot_format,
-                },
+                additional_info=additional_info,
             )
 
             if not context_processor_callback(raw_context):
